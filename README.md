@@ -1,0 +1,111 @@
+# agent-hub-sync
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+Declarative **Single Source of Truth (SSOT)** synchronizer for **Model Context Protocol (MCP)** servers, reusable **`SKILL.md` bundles**, and global **`AGENTS.md`** instructions across modern AI coding agents:
+
+- **OpenAI Codex CLI** (`~/.codex/config.toml`, `~/.agents/skills`, `~/.codex/AGENTS.md`)
+- **Claude Code** (`~/.claude.json`, `~/.claude/skills`, `~/.claude/CLAUDE.md`)
+- **Cursor** (`~/.cursor/mcp.json`, `~/.cursor/skills`)
+- **Gemini CLI** (`~/.gemini/settings.json`, `~/.gemini/skills`)
+- **OpenCode** (`~/.config/opencode/opencode.json`, `~/.agents/skills`)
+
+Zero external runtime dependencies — built entirely on the Python 3.11+ standard library (`tomllib`, atomic `os.replace`, `difflib`).
+
+---
+
+## Why `agent-hub-sync`?
+
+Developers who work across **OpenAI Codex CLI**, **Claude Code**, and **Cursor** end up maintaining three or four divergent configuration formats (`TOML` vs `stdio JSON` vs `command-array JSON`) and duplicated skill folders. Editing one tool leaves the others stale, and a syntax typo in `config.toml` or `mcp.json` breaks startup.
+
+`agent-hub-sync` solves this safely:
+
+1. **One portable manifest (`agentsync.toml`)**: Supports `${HOME}`, `${MANIFEST_DIR}`, and `${ENV:VAR}` placeholders — commit to dotfiles without leaking personal paths or secrets.
+2. **Non-destructive merging**: Only updates the MCP servers declared in your manifest; third-party or client-specific MCP entries and skills remain untouched.
+3. **Syntax-validated atomic writes**: Every TOML output for Codex CLI is parsed through `tomllib.loads()` and every JSON config is round-trip verified *before* atomic temp-file replacement.
+4. **Automatic backups & one-command rollback**: Snapshots every modified file under a timestamped `run_tag` so you can revert instantly with `agentsync rollback <run_tag>`.
+
+---
+
+## Quick Start
+
+```bash
+git clone https://github.com/zwintersea-blip/agent-hub-sync.git
+cd agent-hub-sync
+python3 -m pip install -e .
+```
+
+### 1. Initialize a manifest and starter skill
+
+```bash
+agentsync init --dir ./my-agent-config
+```
+
+### 2. Inspect drift & unified diff (read-only)
+
+```bash
+agentsync check --manifest ./my-agent-config/agentsync.toml
+agentsync diff  --manifest ./my-agent-config/agentsync.toml
+```
+
+- `agentsync check` exits with `0` when all installed clients match the manifest, or `2` when drift is detected (ideal for CI or dotfiles hooks).
+
+### 3. Apply atomically
+
+```bash
+agentsync apply --manifest ./my-agent-config/agentsync.toml
+```
+
+### 4. Roll back a snapshot if needed
+
+```bash
+agentsync rollback 20261208T070000Z
+```
+
+---
+
+## Manifest Example (`agentsync.toml`)
+
+```toml
+[settings]
+skills_dir = "skills"
+agents_md = "AGENTS.md"
+clients = ["codex", "claude_code", "cursor", "gemini_cli", "opencode"]
+backup_dir = "${HOME}/.config/agentsync-backups"
+
+[mcp_servers.filesystem-workspace]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "${MANIFEST_DIR}"]
+startup_timeout_sec = 30
+tool_timeout_sec = 300
+
+[mcp_servers.filesystem-workspace.env]
+NODE_ENV = "production"
+```
+
+---
+
+## Client Translation Matrix
+
+| Client | MCP Config Path | Wire Schema | Skills Target |
+| :--- | :--- | :--- | :--- |
+| **OpenAI Codex CLI** | `~/.codex/config.toml` | `[mcp_servers.<name>]` managed TOML block | `~/.agents/skills/<skill>` |
+| **Claude Code** | `~/.claude.json` | `mcpServers.<name>` (`"type": "stdio"`) | `~/.claude/skills/<skill>` |
+| **Cursor** | `~/.cursor/mcp.json` | `mcpServers.<name>` (`command` + `args`) | `~/.cursor/skills/<skill>` & `~/.agents/skills/<skill>` |
+| **Gemini CLI** | `~/.gemini/settings.json` | `mcpServers.<name>` (`command` + `args`) | `~/.gemini/skills/<skill>` |
+| **OpenCode** | `~/.config/opencode/opencode.json` | `mcp.<name>` (`"type": "local"`, `command` array) | `~/.agents/skills/<skill>` |
+
+---
+
+## Development & Testing
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## License
+
+Released under the [MIT License](LICENSE).

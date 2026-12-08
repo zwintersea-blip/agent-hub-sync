@@ -1,0 +1,114 @@
+"""Skill directory discovery and non-destructive symlink synchronization."""
+
+from __future__ import annotations
+
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class SkillSyncResult:
+    target: str
+    directory: str
+    status: str  # "up_to_date" | "needs_sync" | "synced" | "skipped_not_installed"
+    up_to_date_count: int = 0
+    changed_skills: tuple[str, ...] = ()
+    archived_dirs: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "target": self.target,
+            "directory": self.directory,
+            "status": self.status,
+            "up_to_date_count": self.up_to_date_count,
+            "changed_skills": list(self.changed_skills),
+            "archived_dirs": list(self.archived_dirs),
+        }
+
+
+def discover_skills(skills_dir: Path | None) -> list[Path]:
+    """Return sorted skill bundle directories containing a SKILL.md entrypoint."""
+    if skills_dir is None or not skills_dir.is_dir():
+        return []
+    return sorted(
+        p for p in skills_dir.iterdir() if p.is_dir() and not p.name.startswith(".") and (p / "SKILL.md").is_file()
+    )
+
+
+def skill_target_map(home_dir: Path, enabled_clients: tuple[str, ...]) -> dict[str, Path]:
+    """Resolve deduplicated skill directories for enabled clients."""
+    targets: dict[str, Path] = {}
+    if any(c in enabled_clients for c in ("codex", "opencode", "cursor")):
+        targets["agents_shared"] = home_dir / ".agents" / "skills"
+    if "claude_code" in enabled_clients:
+        targets["claude_code"] = home_dir / ".claude" / "skills"
+    if "cursor" in enabled_clients:
+        targets["cursor"] = home_dir / ".cursor" / "skills"
+    if "gemini_cli" in enabled_clients:
+        targets["gemini_cli"] = home_dir / ".gemini" / "skills"
+    return targets
+
+
+def sync_skills(
+    skills: list[Path],
+    targets: dict[str, Path],
+    *,
+    apply: bool,
+    force_create_parent: bool,
+    backup_root: Path,
+    run_tag: str,
+) -> list[SkillSyncResult]:
+    results: list[SkillSyncResult] = []
+    for label, target_dir in targets.items():
+        if not target_dir.parent.exists() and not force_create_parent:
+            results.append(SkillSyncResult(label, str(target_dir), "skipped_not_installed"))
+            continue
+
+        already_ok = 0
+        changed: list[str] = []
+        archived: list[str] = []
+
+        if apply and skills:
+            target_dir.mkdir(parents=True, exist_ok=True)
+
+        for src in skills:
+            dst = target_dir / src.name
+            if dst.is_symlink():
+                try:
+                    if dst.resolve() == src.resolve():
+                        already_ok += 1
+                        continue
+                except OSError:
+                    pass
+                changed.append(src.name)
+                if apply:
+                    dst.unlink()
+                    dst.symlink_to(src)
+            elif dst.exists():
+                changed.append(src.name)
+                if apply:
+                    archive_dir = backup_root / run_tag / f"skills__{label}"
+                    archive_dir.mkdir(parents=True, exist_ok=True)
+                    archived_path = archive_dir / src.name
+                    shutil.move(str(dst), str(archived_path))
+                    archived.append(str(archived_path))
+                    dst.symlink_to(src)
+            else:
+                changed.append(src.name)
+                if apply:
+                    dst.symlink_to(src)
+
+        status = "up_to_date" if not changed else ("synced" if apply else "needs_sync")
+        results.append(
+            SkillSyncResult(
+                target=label,
+                directory=str(target_dir),
+                status=status,
+                up_to_date_count=already_ok,
+                changed_skills=tuple(changed),
+                archived_dirs=tuple(archived),
+            )
+        )
+    return results

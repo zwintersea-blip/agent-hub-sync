@@ -1,0 +1,50 @@
+# agent-hub-sync（中文文档）
+
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+面向多 AI 编程智能体开发者的**单一真相源（Single Source of Truth）配置与技能同步工具**。只需维护一份 `agentsync.toml`、`skills/` 目录与 `AGENTS.md`，即可安全、幂等地同步到：
+
+- **OpenAI Codex CLI**（`~/.codex/config.toml`、`~/.agents/skills`、`~/.codex/AGENTS.md`）
+- **Claude Code**（`~/.claude.json`、`~/.claude/skills`、`~/.claude/CLAUDE.md`）
+- **Cursor**（`~/.cursor/mcp.json`、`~/.cursor/skills`）
+- **Gemini CLI**（`~/.gemini/settings.json`、`~/.gemini/skills`）
+- **OpenCode**（`~/.config/opencode/opencode.json`、`~/.agents/skills`）
+
+---
+
+## 核心特性
+
+- **零第三方运行时依赖**：纯 Python 3.11+ 标准库实现（`tomllib`、`difflib`、原子文件替换）。
+- **天然脱敏与跨机器可移植**：支持 `${HOME}`、`${MANIFEST_DIR}`、`${ENV:VAR}` 变量展开，配置文件可直接纳入公开 Dotfiles 仓库而不泄露本机路径或密钥。
+- **非破坏式增量合并**：仅管理清单中声明的 MCP 服务与同名 Skill 软链接，绝不覆盖各客户端原有的第三方配置。
+- **先校验后落盘 + 一键回滚**：写入 Codex `config.toml` 前强制通过 `tomllib.loads` 完整语法校验；每次变更自动生成快照，支持 `agentsync rollback <run_tag>` 秒级回滚。
+
+---
+
+## 快速上手
+
+```bash
+git clone https://github.com/zwintersea-blip/agent-hub-sync.git
+cd agent-hub-sync
+python3 -m pip install -e .
+
+# 1. 初始化示例配置
+agentsync init --dir ./my-agent-config
+
+# 2. 只读漂移检测与差异预览
+agentsync check --manifest ./my-agent-config/agentsync.toml
+agentsync diff  --manifest ./my-agent-config/agentsync.toml
+
+# 3. 原子执行同步
+agentsync apply --manifest ./my-agent-config/agentsync.toml
+```
+
+## 运行测试
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## 开源协议
+
+[MIT License](LICENSE)

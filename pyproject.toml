@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-hub-sync"
+version = "0.1.0"
+description = "Declarative single-source-of-truth synchronizer for MCP servers, reusable skills, and AGENTS.md across OpenAI Codex CLI, Claude Code, Cursor, Gemini CLI, and OpenCode."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+  { name = "zwintersea-blip", email = "315037318+zwintersea-blip@users.noreply.github.com" }
+]
+keywords = ["codex", "mcp", "ai-agents", "claude-code", "cursor", "dotfiles", "cli"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Build Tools",
+]
+
+[project.scripts]
+agentsync = "agentsync.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

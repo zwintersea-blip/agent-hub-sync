@@ -1,0 +1,256 @@
+"""High-level synchronization orchestrator and CLI entrypoint."""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .adapters import (
+    ConfigSyncResult,
+    atomic_write_text,
+    backup_file,
+    client_config_targets,
+    rollback_snapshot,
+    sync_codex_toml,
+    sync_json_client,
+)
+from .manifest import SyncManifest, load_manifest
+from .skills import discover_skills, skill_target_map, sync_skills
+
+STARTER_MANIFEST = """# agentsync.toml — Single source of truth for AI coding agents
+[settings]
+skills_dir = "skills"
+# Optional global instructions file synced to ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md:
+# agents_md = "AGENTS.md"
+clients = ["codex", "claude_code", "cursor", "gemini_cli", "opencode"]
+backup_dir = "${HOME}/.config/agentsync-backups"
+
+[mcp_servers.filesystem-docs]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "${MANIFEST_DIR}"]
+startup_timeout_sec = 30
+tool_timeout_sec = 300
+"""
+
+STARTER_SKILL = """---
+name: code-review-checklist
+description: Structured security, edge-case, and regression review checklist for pull requests.
+---
+
+# Code Review Checklist
+
+1. Verify input validation, path traversal boundaries, and authentication checks.
+2. Confirm error handling preserves diagnostics without leaking secrets or tokens.
+3. Ensure unit tests cover both the happy path and boundary conditions.
+"""
+
+
+def _sync_global_instructions(
+    manifest: SyncManifest,
+    *,
+    home_dir: Path,
+    apply: bool,
+    force_create_parent: bool,
+    run_tag: str,
+) -> list[dict[str, str]]:
+    if manifest.agents_md is None or not manifest.agents_md.is_file():
+        return []
+    desired = manifest.agents_md.read_text(encoding="utf-8")
+    targets: list[tuple[str, Path]] = []
+    if "codex" in manifest.clients:
+        targets.append(("codex_agents_md", home_dir / ".codex" / "AGENTS.md"))
+    if "claude_code" in manifest.clients:
+        targets.append(("claude_md", home_dir / ".claude" / "CLAUDE.md"))
+
+    reports: list[dict[str, str]] = []
+    for label, dst in targets:
+        if not dst.parent.exists() and not force_create_parent:
+            reports.append({"target": label, "path": str(dst), "status": "skipped_not_installed"})
+            continue
+        current = dst.read_text(encoding="utf-8") if dst.is_file() else ""
+        if current == desired:
+            reports.append({"target": label, "path": str(dst), "status": "up_to_date"})
+        elif not apply:
+            reports.append({"target": label, "path": str(dst), "status": "needs_update"})
+        else:
+            backup_file(dst, backup_root=manifest.backup_dir, run_tag=run_tag, client=label)
+            atomic_write_text(dst, desired)
+            reports.append({"target": label, "path": str(dst), "status": "updated"})
+    return reports
+
+
+def execute_sync(
+    manifest: SyncManifest,
+    *,
+    home_dir: Path | None = None,
+    apply: bool = False,
+    force_create_parent: bool = False,
+    run_tag: str | None = None,
+) -> dict[str, Any]:
+    resolved_home = (home_dir or Path.home()).resolve()
+    tag = run_tag or datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    targets = client_config_targets(resolved_home)
+
+    config_results: list[ConfigSyncResult] = []
+    for client in manifest.clients:
+        cfg_path, fmt = targets[client]
+        if fmt == "codex_toml":
+            res = sync_codex_toml(
+                cfg_path,
+                manifest.mcp_servers,
+                apply=apply,
+                force_create_parent=force_create_parent,
+                backup_root=manifest.backup_dir,
+                run_tag=tag,
+            )
+        else:
+            res = sync_json_client(
+                client,
+                cfg_path,
+                manifest.mcp_servers,
+                format_kind=fmt,
+                apply=apply,
+                force_create_parent=force_create_parent,
+                backup_root=manifest.backup_dir,
+                run_tag=tag,
+            )
+        config_results.append(res)
+
+    skills = discover_skills(manifest.skills_dir)
+    skill_targets = skill_target_map(resolved_home, manifest.clients)
+    skill_results = sync_skills(
+        skills,
+        skill_targets,
+        apply=apply,
+        force_create_parent=force_create_parent,
+        backup_root=manifest.backup_dir,
+        run_tag=tag,
+    )
+    instruction_results = _sync_global_instructions(
+        manifest,
+        home_dir=resolved_home,
+        apply=apply,
+        force_create_parent=force_create_parent,
+        run_tag=tag,
+    )
+
+    has_drift = (
+        any(r.status in ("needs_update", "updated") for r in config_results)
+        or any(r.status in ("needs_sync", "synced") for r in skill_results)
+        or any(r["status"] in ("needs_update", "updated") for r in instruction_results)
+    )
+
+    return {
+        "ok": True,
+        "mode": "apply" if apply else "check",
+        "run_tag": tag,
+        "in_sync": not has_drift if not apply else True,
+        "drift_detected": has_drift,
+        "manifest": str(manifest.manifest_path),
+        "skills_discovered": [s.name for s in skills],
+        "clients": [r.to_dict() for r in config_results],
+        "diffs": {r.client: r.diff for r in config_results if r.diff},
+        "skills": [r.to_dict() for r in skill_results],
+        "instructions": instruction_results,
+    }
+
+
+def _cmd_init(target_dir: Path) -> int:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    manifest_file = target_dir / "agentsync.toml"
+    skill_file = target_dir / "skills" / "code-review-checklist" / "SKILL.md"
+    if not manifest_file.exists():
+        atomic_write_text(manifest_file, STARTER_MANIFEST)
+    if not skill_file.exists():
+        atomic_write_text(skill_file, STARTER_SKILL)
+    print(f"Initialized agentsync workspace at {target_dir}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="agentsync",
+        description="Synchronize MCP servers, skills, and AGENTS.md across Codex CLI, Claude Code, Cursor, Gemini CLI, and OpenCode.",
+    )
+    parser.add_argument("--version", action="version", version=f"agentsync {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_init = sub.add_parser("init", help="Scaffold a starter agentsync.toml and sample skill")
+    p_init.add_argument("--dir", type=Path, default=Path("."), help="Target directory (default: current directory)")
+
+    for name, help_text in (
+        ("check", "Read-only drift check across installed agent clients (exits 2 on drift)"),
+        ("diff", "Preview unified diffs of pending client configuration updates"),
+        ("apply", "Atomically apply MCP and skill updates with automatic backups"),
+    ):
+        p = sub.add_parser(name, help=help_text)
+        p.add_argument("-m", "--manifest", type=Path, default=Path("agentsync.toml"), help="Path to agentsync.toml or .json")
+        p.add_argument("--home", type=Path, default=None, help="Override target HOME directory (useful for sandbox/CI testing)")
+        p.add_argument("--create-missing-dirs", action="store_true", help="Create client config directories even if not installed yet")
+        p.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
+
+    p_rb = sub.add_parser("rollback", help="Restore client configuration files from a backup run_tag")
+    p_rb.add_argument("run_tag", help="Backup snapshot tag printed during 'agentsync apply'")
+    p_rb.add_argument("--backup-dir", type=Path, default=Path.home() / ".config" / "agentsync-backups")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "init":
+        return _cmd_init(args.dir.resolve())
+
+    if args.command == "rollback":
+        restored = rollback_snapshot(args.backup_dir.resolve(), args.run_tag)
+        print(json.dumps({"ok": True, "restored": restored}, indent=2))
+        return 0
+
+    manifest = load_manifest(args.manifest, home_dir=args.home)
+    is_apply = args.command == "apply"
+    report = execute_sync(
+        manifest,
+        home_dir=args.home,
+        apply=is_apply,
+        force_create_parent=args.create_missing_dirs,
+    )
+
+    if args.command == "diff" and not args.json:
+        diffs = report.get("diffs") or {}
+        if not diffs:
+            print("All configured client MCP blocks are up to date.")
+        else:
+            for client, diff_text in diffs.items():
+                print(f"=== {client} ===")
+                print(diff_text.rstrip())
+        return 0
+
+    if args.json:
+        out = dict(report)
+        if args.command != "diff":
+            out.pop("diffs", None)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        mode_label = "APPLIED" if is_apply else "CHECK"
+        print(f"[{mode_label}] manifest={report['manifest']} run_tag={report['run_tag']}")
+        for c in report["clients"]:
+            changed = f" ({', '.join(c['changed_servers'])})" if c["changed_servers"] else ""
+            print(f"  - client {c['client']:12s}: {c['status']}{changed}")
+        for s in report["skills"]:
+            changed = f" ({', '.join(s['changed_skills'])})" if s["changed_skills"] else ""
+            print(f"  - skills {s['target']:12s}: {s['status']}{changed}")
+
+    if args.command == "check" and report["drift_detected"]:
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

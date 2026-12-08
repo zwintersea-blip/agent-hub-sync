@@ -1,0 +1,253 @@
+"""Client configuration adapters for Codex CLI, Claude Code, Cursor, Gemini CLI, and OpenCode."""
+
+from __future__ import annotations
+
+import difflib
+import json
+import os
+import re
+import shutil
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .manifest import McpServerSpec
+
+TOML_BEGIN = "# >>> agentsync managed MCP servers (do not edit inside block) >>>"
+TOML_END = "# <<< agentsync managed MCP servers <<<"
+
+
+@dataclass(frozen=True)
+class ConfigSyncResult:
+    client: str
+    path: str
+    status: str  # "up_to_date" | "needs_update" | "updated" | "skipped_not_installed"
+    changed_servers: tuple[str, ...] = ()
+    diff: str = ""
+    backup_path: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "client": self.client,
+            "path": self.path,
+            "status": self.status,
+            "changed_servers": list(self.changed_servers),
+            "backup_path": self.backup_path,
+        }
+
+
+def atomic_write_text(path: Path, content: str) -> None:
+    """Write UTF-8 text atomically via same-directory temp file + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def backup_file(path: Path, *, backup_root: Path, run_tag: str, client: str) -> str:
+    """Save a snapshot copy of an existing file prior to modification."""
+    if not path.is_file():
+        return ""
+    dest_dir = backup_root / run_tag
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    snapshot = dest_dir / f"{client}__{path.name}"
+    shutil.copy2(path, snapshot)
+    meta_path = dest_dir / "manifest_paths.json"
+    mapping: dict[str, str] = {}
+    if meta_path.is_file():
+        mapping = json.loads(meta_path.read_text(encoding="utf-8"))
+    mapping[snapshot.name] = str(path)
+    atomic_write_text(meta_path, json.dumps(mapping, indent=2) + "\n")
+    return str(snapshot)
+
+
+def rollback_snapshot(backup_root: Path, run_tag: str) -> list[str]:
+    """Restore all backed-up client config files from a given run_tag."""
+    snap_dir = backup_root / run_tag
+    meta_path = snap_dir / "manifest_paths.json"
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"Backup snapshot metadata not found: {meta_path}")
+    mapping: dict[str, str] = json.loads(meta_path.read_text(encoding="utf-8"))
+    restored: list[str] = []
+    for snap_name, orig_str in mapping.items():
+        src = snap_dir / snap_name
+        dst = Path(orig_str)
+        if src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            restored.append(orig_str)
+    return restored
+
+
+def _unified_diff(old: str, new: str, label: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            old.splitlines(keepends=True),
+            new.splitlines(keepends=True),
+            fromfile=f"a/{label}",
+            tofile=f"b/{label}",
+        )
+    )
+
+
+def render_codex_toml_block(servers: dict[str, McpServerSpec]) -> str:
+    """Render a validated TOML block for OpenAI Codex CLI (~/.codex/config.toml)."""
+    lines = [TOML_BEGIN]
+    for name, spec in servers.items():
+        lines.append(f"[mcp_servers.{name}]")
+        lines.append(f"command = {json.dumps(spec.command, ensure_ascii=False)}")
+        lines.append(f"args = {json.dumps(list(spec.args), ensure_ascii=False)}")
+        lines.append(f"enabled = {'true' if spec.enabled else 'false'}")
+        lines.append(f"startup_timeout_sec = {spec.startup_timeout_sec}")
+        lines.append(f"tool_timeout_sec = {spec.tool_timeout_sec}")
+        if spec.env:
+            lines.append("")
+            lines.append(f"[mcp_servers.{name}.env]")
+            for k, v in spec.env.items():
+                lines.append(f"{k} = {json.dumps(v, ensure_ascii=False)}")
+        lines.append("")
+    lines.append(TOML_END)
+    return "\n".join(lines)
+
+
+def sync_codex_toml(
+    cfg_path: Path,
+    servers: dict[str, McpServerSpec],
+    *,
+    apply: bool,
+    force_create_parent: bool,
+    backup_root: Path,
+    run_tag: str,
+) -> ConfigSyncResult:
+    if not cfg_path.parent.exists() and not force_create_parent:
+        return ConfigSyncResult("codex", str(cfg_path), "skipped_not_installed")
+
+    orig = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
+    parsed_orig = tomllib.loads(orig) if orig.strip() else {}
+    orig_mcps = parsed_orig.get("mcp_servers") or {}
+
+    changed: list[str] = []
+    for name, spec in servers.items():
+        cur = orig_mcps.get(name)
+        if (
+            not isinstance(cur, dict)
+            or cur.get("command") != spec.command
+            or list(cur.get("args") or []) != list(spec.args)
+            or cur.get("enabled") is not spec.enabled
+            or dict(cur.get("env") or {}) != spec.env
+        ):
+            changed.append(name)
+
+    if not changed:
+        return ConfigSyncResult("codex", str(cfg_path), "up_to_date")
+
+    cleaned = re.sub(
+        rf"{re.escape(TOML_BEGIN)}.*?{re.escape(TOML_END)}\n?",
+        "",
+        orig,
+        flags=re.DOTALL,
+    )
+    for name in servers:
+        cleaned = re.sub(
+            rf"(?ms)^\[mcp_servers\.{re.escape(name)}(?:\.[^\]]+)?\]\n.*?(?=^\[|\Z)",
+            "",
+            cleaned,
+        )
+
+    block = render_codex_toml_block(servers) if servers else ""
+    new_text = cleaned.rstrip()
+    if block:
+        new_text = (new_text + "\n\n" + block + "\n") if new_text else (block + "\n")
+    else:
+        new_text = (new_text + "\n") if new_text else ""
+
+    reparsed = tomllib.loads(new_text) if new_text.strip() else {}
+    for name in servers:
+        if name not in (reparsed.get("mcp_servers") or {}):
+            raise ValueError(f"Codex TOML validation failed: missing mcp_servers.{name}")
+
+    diff_text = _unified_diff(orig, new_text, str(cfg_path))
+    if not apply:
+        return ConfigSyncResult("codex", str(cfg_path), "needs_update", tuple(changed), diff=diff_text)
+
+    bpath = backup_file(cfg_path, backup_root=backup_root, run_tag=run_tag, client="codex")
+    atomic_write_text(cfg_path, new_text)
+    return ConfigSyncResult("codex", str(cfg_path), "updated", tuple(changed), diff=diff_text, backup_path=bpath)
+
+
+def sync_json_client(
+    client: str,
+    cfg_path: Path,
+    servers: dict[str, McpServerSpec],
+    *,
+    format_kind: str,  # "standard" | "claude_stdio" | "opencode"
+    apply: bool,
+    force_create_parent: bool,
+    backup_root: Path,
+    run_tag: str,
+) -> ConfigSyncResult:
+    if not cfg_path.parent.exists() and not force_create_parent:
+        return ConfigSyncResult(client, str(cfg_path), "skipped_not_installed")
+
+    orig_text = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
+    data: dict[str, Any] = json.loads(orig_text) if orig_text.strip() else {}
+
+    root_key = "mcp" if format_kind == "opencode" else "mcpServers"
+    section = data.setdefault(root_key, {})
+    if not isinstance(section, dict):
+        raise ValueError(f"Expected '{root_key}' in {cfg_path} to be a JSON object.")
+
+    changed: list[str] = []
+    for name, spec in servers.items():
+        if format_kind == "opencode":
+            desired: dict[str, Any] = {
+                "type": "local",
+                "command": [spec.command, *spec.args],
+                "enabled": spec.enabled,
+            }
+            if spec.env:
+                desired["environment"] = dict(spec.env)
+        elif format_kind == "claude_stdio":
+            desired = {
+                "type": "stdio",
+                "command": spec.command,
+                "args": list(spec.args),
+            }
+            if spec.env:
+                desired["env"] = dict(spec.env)
+        else:
+            desired = {
+                "command": spec.command,
+                "args": list(spec.args),
+            }
+            if spec.env:
+                desired["env"] = dict(spec.env)
+
+        if section.get(name) != desired:
+            changed.append(name)
+            section[name] = desired
+
+    if not changed:
+        return ConfigSyncResult(client, str(cfg_path), "up_to_date")
+
+    new_text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    json.loads(new_text)
+    diff_text = _unified_diff(orig_text, new_text, str(cfg_path))
+    if not apply:
+        return ConfigSyncResult(client, str(cfg_path), "needs_update", tuple(changed), diff=diff_text)
+
+    bpath = backup_file(cfg_path, backup_root=backup_root, run_tag=run_tag, client=client)
+    atomic_write_text(cfg_path, new_text)
+    return ConfigSyncResult(client, str(cfg_path), "updated", tuple(changed), diff=diff_text, backup_path=bpath)
+
+
+def client_config_targets(home_dir: Path) -> dict[str, tuple[Path, str]]:
+    """Map supported client identifiers to (config_path, format_kind)."""
+    return {
+        "codex": (home_dir / ".codex" / "config.toml", "codex_toml"),
+        "claude_code": (home_dir / ".claude.json", "claude_stdio"),
+        "cursor": (home_dir / ".cursor" / "mcp.json", "standard"),
+        "gemini_cli": (home_dir / ".gemini" / "settings.json", "standard"),
+        "opencode": (home_dir / ".config" / "opencode" / "opencode.json", "opencode"),
+    }
