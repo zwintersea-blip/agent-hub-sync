@@ -44,13 +44,15 @@ python3 -m pip install -e .
 agentsync init --dir ./my-agent-config
 ```
 
-### 2. Inspect drift & unified diff (read-only)
+### 2. Run environment health diagnostics & inspect drift (read-only)
 
 ```bash
-agentsync check --manifest ./my-agent-config/agentsync.toml
-agentsync diff  --manifest ./my-agent-config/agentsync.toml
+agentsync doctor --manifest ./my-agent-config/agentsync.toml
+agentsync check  --manifest ./my-agent-config/agentsync.toml
+agentsync diff   --manifest ./my-agent-config/agentsync.toml
 ```
 
+- `agentsync doctor` verifies every MCP `command` exists on `PATH`, checks `SKILL.md` frontmatter metadata, and flags broken symlinks (`--strict` exits `1` on warnings).
 - `agentsync check` exits with `0` when all installed clients match the manifest, or `2` when drift is detected (ideal for CI or dotfiles hooks).
 
 ### 3. Apply atomically
@@ -59,9 +61,10 @@ agentsync diff  --manifest ./my-agent-config/agentsync.toml
 agentsync apply --manifest ./my-agent-config/agentsync.toml
 ```
 
-### 4. Roll back a snapshot if needed
+### 4. Inspect snapshots & roll back if needed
 
 ```bash
+agentsync list-backups
 agentsync rollback 20261208T070000Z
 ```
 

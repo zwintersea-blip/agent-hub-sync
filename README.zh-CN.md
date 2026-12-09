@@ -31,12 +31,16 @@ python3 -m pip install -e .
 # 1. 初始化示例配置
 agentsync init --dir ./my-agent-config
 
-# 2. 只读漂移检测与差异预览
-agentsync check --manifest ./my-agent-config/agentsync.toml
-agentsync diff  --manifest ./my-agent-config/agentsync.toml
+# 2. 环境健康体检、只读漂移检测与差异预览
+agentsync doctor --manifest ./my-agent-config/agentsync.toml
+agentsync check  --manifest ./my-agent-config/agentsync.toml
+agentsync diff   --manifest ./my-agent-config/agentsync.toml
 
 # 3. 原子执行同步
 agentsync apply --manifest ./my-agent-config/agentsync.toml
+
+# 4. 查看可用备份快照并按需一键回滚
+agentsync list-backups
 ```
 
 ## 运行测试

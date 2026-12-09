@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0] - 2026-12-09
+
+### Added
+- `agentsync doctor` diagnostics command to verify MCP server binary paths, detect empty environment placeholders, validate `SKILL.md` YAML frontmatter (`name` and `description`), and catch dangling skill symlinks (`--strict` and `--json` modes).
+- `agentsync list-backups` command to inspect available rollback snapshot tags sorted newest-first.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

@@ -19,6 +19,7 @@ from .adapters import (
     sync_codex_toml,
     sync_json_client,
 )
+from .doctor import list_backup_snapshots, run_doctor
 from .manifest import SyncManifest, load_manifest
 from .skills import discover_skills, skill_target_map, sync_skills
 
@@ -194,6 +195,16 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--create-missing-dirs", action="store_true", help="Create client config directories even if not installed yet")
         p.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
 
+    p_doc = sub.add_parser("doctor", help="Validate MCP binaries, skill frontmatter, and symlink health")
+    p_doc.add_argument("-m", "--manifest", type=Path, default=Path("agentsync.toml"), help="Path to agentsync.toml or .json")
+    p_doc.add_argument("--home", type=Path, default=None, help="Override target HOME directory")
+    p_doc.add_argument("--strict", action="store_true", help="Treat warnings (e.g. broken symlinks or missing frontmatter) as errors")
+    p_doc.add_argument("--json", action="store_true", help="Emit machine-readable JSON diagnostics")
+
+    p_ls = sub.add_parser("list-backups", help="List available rollback snapshots sorted newest-first")
+    p_ls.add_argument("--backup-dir", type=Path, default=Path.home() / ".config" / "agentsync-backups")
+    p_ls.add_argument("--json", action="store_true", help="Emit JSON snapshot list")
+
     p_rb = sub.add_parser("rollback", help="Restore client configuration files from a backup run_tag")
     p_rb.add_argument("run_tag", help="Backup snapshot tag printed during 'agentsync apply'")
     p_rb.add_argument("--backup-dir", type=Path, default=Path.home() / ".config" / "agentsync-backups")
@@ -207,6 +218,36 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "init":
         return _cmd_init(args.dir.resolve())
+
+    if args.command == "list-backups":
+        snaps = list_backup_snapshots(args.backup_dir.resolve())
+        if args.json:
+            print(json.dumps({"snapshots": snaps}, ensure_ascii=False, indent=2))
+        elif not snaps:
+            print("No backup snapshots found.")
+        else:
+            for s in snaps:
+                print(f"{s['run_tag']}  configs={s['config_files_count']}  skills={s['archived_skills_count']}")
+        return 0
+
+    if args.command == "doctor":
+        manifest = load_manifest(args.manifest, home_dir=args.home)
+        diag = run_doctor(manifest, home_dir=args.home)
+        if args.json:
+            print(json.dumps(diag, ensure_ascii=False, indent=2))
+        else:
+            status_str = "HEALTHY" if diag["healthy"] else ("WARN" if diag["ok"] else "ERROR")
+            print(f"[DOCTOR:{status_str}] installed_clients={', '.join(diag['installed_clients']) or 'none'}")
+            for m in diag["mcp_servers"]:
+                mark = "OK" if m["command_ok"] else "MISSING"
+                print(f"  - mcp {m['name']:16s}: {mark} ({m['resolved_command'] or m['command']})")
+            for w in diag["warnings"]:
+                print(f"  ! warning: {w}")
+            for e in diag["errors"]:
+                print(f"  x error:   {e}")
+        if not diag["ok"] or (args.strict and not diag["healthy"]):
+            return 1
+        return 0
 
     if args.command == "rollback":
         restored = rollback_snapshot(args.backup_dir.resolve(), args.run_tag)
