@@ -21,7 +21,7 @@ from .adapters import (
 )
 from .doctor import list_backup_snapshots, run_doctor
 from .manifest import SyncManifest, load_manifest
-from .skills import discover_skills, skill_target_map, sync_skills
+from .skills import discover_skills, prune_dangling_symlinks, skill_target_map, sync_skills
 
 STARTER_MANIFEST = """# agentsync.toml — Single source of truth for AI coding agents
 [settings]
@@ -201,6 +201,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--strict", action="store_true", help="Treat warnings (e.g. broken symlinks or missing frontmatter) as errors")
     p_doc.add_argument("--json", action="store_true", help="Emit machine-readable JSON diagnostics")
 
+    p_pr = sub.add_parser("prune-stale", help="Detect or remove dangling skill symlinks across client skill folders")
+    p_pr.add_argument("-m", "--manifest", type=Path, default=Path("agentsync.toml"), help="Path to agentsync.toml or .json")
+    p_pr.add_argument("--home", type=Path, default=None, help="Override target HOME directory")
+    p_pr.add_argument("--apply", action="store_true", help="Unlink dangling symlinks (default is read-only dry-run)")
+    p_pr.add_argument("--json", action="store_true", help="Emit JSON report")
+
     p_ls = sub.add_parser("list-backups", help="List available rollback snapshots sorted newest-first")
     p_ls.add_argument("--backup-dir", type=Path, default=Path.home() / ".config" / "agentsync-backups")
     p_ls.add_argument("--json", action="store_true", help="Emit JSON snapshot list")
@@ -218,6 +224,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "init":
         return _cmd_init(args.dir.resolve())
+
+    if args.command == "prune-stale":
+        manifest = load_manifest(args.manifest, home_dir=args.home)
+        resolved_home = (args.home or Path.home()).resolve()
+        stale = prune_dangling_symlinks(
+            skill_target_map(resolved_home, manifest.clients),
+            apply=args.apply,
+        )
+        total = sum(len(v) for v in stale.values())
+        if args.json:
+            print(json.dumps({"ok": True, "mode": "apply" if args.apply else "dry-run", "count": total, "stale": stale}, indent=2))
+        elif total == 0:
+            print("No dangling skill symlinks found.")
+        else:
+            verb = "Removed" if args.apply else "Found"
+            print(f"{verb} {total} dangling skill symlink(s):")
+            for label, paths in stale.items():
+                for p in paths:
+                    print(f"  - [{label}] {p}")
+        return 0
 
     if args.command == "list-backups":
         snaps = list_backup_snapshots(args.backup_dir.resolve())
