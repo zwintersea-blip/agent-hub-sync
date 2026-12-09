@@ -107,6 +107,28 @@ args = []
             0,
         )
 
+    def test_prune_stale_dry_run_and_apply(self) -> None:
+        dangling = self.home_dir / ".agents" / "skills" / "retired-skill"
+        dangling.symlink_to(self.root / "retired-target")
+        valid_unmanaged = self.home_dir / ".agents" / "skills" / "keep-me"
+        valid_unmanaged.mkdir(parents=True, exist_ok=True)
+
+        manifest_arg = str(self.workspace_dir / "agentsync.toml")
+        # Dry-run leaves dangling symlink intact
+        self.assertEqual(
+            cli_main(["prune-stale", "--manifest", manifest_arg, "--home", str(self.home_dir)]),
+            0,
+        )
+        self.assertTrue(dangling.is_symlink())
+
+        # --apply removes only dangling symlink, preserving valid unmanaged skill folder
+        self.assertEqual(
+            cli_main(["prune-stale", "--manifest", manifest_arg, "--home", str(self.home_dir), "--apply", "--json"]),
+            0,
+        )
+        self.assertFalse(dangling.is_symlink())
+        self.assertTrue(valid_unmanaged.is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

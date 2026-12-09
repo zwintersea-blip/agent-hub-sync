@@ -112,3 +112,20 @@ def sync_skills(
             )
         )
     return results
+
+
+def prune_dangling_symlinks(targets: dict[str, Path], *, apply: bool = False) -> dict[str, list[str]]:
+    """Find (and optionally unlink) broken skill symlinks without touching valid entries."""
+    removed_by_target: dict[str, list[str]] = {}
+    for label, target_dir in targets.items():
+        if not target_dir.is_dir():
+            continue
+        stale: list[str] = []
+        for entry in sorted(target_dir.iterdir()):
+            if entry.is_symlink() and not entry.exists():
+                stale.append(str(entry))
+                if apply:
+                    entry.unlink()
+        if stale:
+            removed_by_target[label] = stale
+    return removed_by_target
