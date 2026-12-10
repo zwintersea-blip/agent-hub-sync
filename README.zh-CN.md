@@ -7,6 +7,8 @@
 - **OpenAI Codex CLI**（`~/.codex/config.toml`、`~/.agents/skills`、`~/.codex/AGENTS.md`）
 - **Claude Code**（`~/.claude.json`、`~/.claude/skills`、`~/.claude/CLAUDE.md`）
 - **Cursor**（`~/.cursor/mcp.json`、`~/.cursor/skills`）
+- **Windsurf**（`~/.codeium/windsurf/mcp_config.json`、`~/.codeium/windsurf/skills`）
+- **VS Code GitHub Copilot**（`Code/User/mcp.json` 或 `~/.vscode/mcp.json`，自动转换为 `"servers"` 协议结构）
 - **Gemini CLI**（`~/.gemini/settings.json`、`~/.gemini/skills`）
 - **OpenCode**（`~/.config/opencode/opencode.json`、`~/.agents/skills`）
 

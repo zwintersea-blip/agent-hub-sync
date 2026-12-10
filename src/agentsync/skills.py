@@ -40,12 +40,14 @@ def discover_skills(skills_dir: Path | None) -> list[Path]:
 def skill_target_map(home_dir: Path, enabled_clients: tuple[str, ...]) -> dict[str, Path]:
     """Resolve deduplicated skill directories for enabled clients."""
     targets: dict[str, Path] = {}
-    if any(c in enabled_clients for c in ("codex", "opencode", "cursor")):
+    if any(c in enabled_clients for c in ("codex", "opencode", "cursor", "windsurf")):
         targets["agents_shared"] = home_dir / ".agents" / "skills"
     if "claude_code" in enabled_clients:
         targets["claude_code"] = home_dir / ".claude" / "skills"
     if "cursor" in enabled_clients:
         targets["cursor"] = home_dir / ".cursor" / "skills"
+    if "windsurf" in enabled_clients:
+        targets["windsurf"] = home_dir / ".codeium" / "windsurf" / "skills"
     if "gemini_cli" in enabled_clients:
         targets["gemini_cli"] = home_dir / ".gemini" / "skills"
     return targets

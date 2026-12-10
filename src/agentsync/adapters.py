@@ -181,7 +181,7 @@ def sync_json_client(
     cfg_path: Path,
     servers: dict[str, McpServerSpec],
     *,
-    format_kind: str,  # "standard" | "claude_stdio" | "opencode"
+    format_kind: str,  # "standard" | "claude_stdio" | "vscode_servers" | "opencode"
     apply: bool,
     force_create_parent: bool,
     backup_root: Path,
@@ -193,7 +193,12 @@ def sync_json_client(
     orig_text = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
     data: dict[str, Any] = json.loads(orig_text) if orig_text.strip() else {}
 
-    root_key = "mcp" if format_kind == "opencode" else "mcpServers"
+    if format_kind == "opencode":
+        root_key = "mcp"
+    elif format_kind == "vscode_servers":
+        root_key = "servers"
+    else:
+        root_key = "mcpServers"
     section = data.setdefault(root_key, {})
     if not isinstance(section, dict):
         raise ValueError(f"Expected '{root_key}' in {cfg_path} to be a JSON object.")
@@ -208,7 +213,7 @@ def sync_json_client(
             }
             if spec.env:
                 desired["environment"] = dict(spec.env)
-        elif format_kind == "claude_stdio":
+        elif format_kind in ("claude_stdio", "vscode_servers"):
             desired = {
                 "type": "stdio",
                 "command": spec.command,
@@ -242,12 +247,25 @@ def sync_json_client(
     return ConfigSyncResult(client, str(cfg_path), "updated", tuple(changed), diff=diff_text, backup_path=bpath)
 
 
+def _resolve_vscode_mcp_path(home_dir: Path) -> Path:
+    """Resolve VS Code user profile mcp.json across macOS, Linux, and portable ~/.vscode layouts."""
+    macos_user = home_dir / "Library" / "Application Support" / "Code" / "User"
+    if macos_user.is_dir():
+        return macos_user / "mcp.json"
+    linux_user = home_dir / ".config" / "Code" / "User"
+    if linux_user.is_dir():
+        return linux_user / "mcp.json"
+    return home_dir / ".vscode" / "mcp.json"
+
+
 def client_config_targets(home_dir: Path) -> dict[str, tuple[Path, str]]:
     """Map supported client identifiers to (config_path, format_kind)."""
     return {
         "codex": (home_dir / ".codex" / "config.toml", "codex_toml"),
         "claude_code": (home_dir / ".claude.json", "claude_stdio"),
         "cursor": (home_dir / ".cursor" / "mcp.json", "standard"),
+        "windsurf": (home_dir / ".codeium" / "windsurf" / "mcp_config.json", "standard"),
+        "vscode": (_resolve_vscode_mcp_path(home_dir), "vscode_servers"),
         "gemini_cli": (home_dir / ".gemini" / "settings.json", "standard"),
         "opencode": (home_dir / ".config" / "opencode" / "opencode.json", "opencode"),
     }
