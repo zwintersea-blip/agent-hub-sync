@@ -28,7 +28,7 @@ STARTER_MANIFEST = """# agentsync.toml — Single source of truth for AI coding 
 skills_dir = "skills"
 # Optional global instructions file synced to ~/.codex/AGENTS.md and ~/.claude/CLAUDE.md:
 # agents_md = "AGENTS.md"
-clients = ["codex", "claude_code", "cursor", "gemini_cli", "opencode"]
+clients = ["codex", "claude_code", "cursor", "windsurf", "vscode", "gemini_cli", "opencode"]
 backup_dir = "${HOME}/.config/agentsync-backups"
 
 [mcp_servers.filesystem-docs]

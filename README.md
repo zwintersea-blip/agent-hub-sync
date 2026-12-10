@@ -11,6 +11,8 @@ Declarative **Single Source of Truth (SSOT)** synchronizer for **Model Context P
 - **OpenAI Codex CLI** (`~/.codex/config.toml`, `~/.agents/skills`, `~/.codex/AGENTS.md`)
 - **Claude Code** (`~/.claude.json`, `~/.claude/skills`, `~/.claude/CLAUDE.md`)
 - **Cursor** (`~/.cursor/mcp.json`, `~/.cursor/skills`)
+- **Windsurf** (`~/.codeium/windsurf/mcp_config.json`, `~/.codeium/windsurf/skills`)
+- **VS Code GitHub Copilot** (`User/mcp.json` / `~/.vscode/mcp.json` using `"servers"` schema)
 - **Gemini CLI** (`~/.gemini/settings.json`, `~/.gemini/skills`)
 - **OpenCode** (`~/.config/opencode/opencode.json`, `~/.agents/skills`)
 
@@ -99,6 +101,8 @@ NODE_ENV = "production"
 | **OpenAI Codex CLI** | `~/.codex/config.toml` | `[mcp_servers.<name>]` managed TOML block | `~/.agents/skills/<skill>` |
 | **Claude Code** | `~/.claude.json` | `mcpServers.<name>` (`"type": "stdio"`) | `~/.claude/skills/<skill>` |
 | **Cursor** | `~/.cursor/mcp.json` | `mcpServers.<name>` (`command` + `args`) | `~/.cursor/skills/<skill>` & `~/.agents/skills/<skill>` |
+| **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | `mcpServers.<name>` (`command` + `args`) | `~/.codeium/windsurf/skills/<skill>` |
+| **VS Code Copilot** | `Code/User/mcp.json` or `~/.vscode/mcp.json` | `servers.<name>` (`"type": "stdio"`) | — |
 | **Gemini CLI** | `~/.gemini/settings.json` | `mcpServers.<name>` (`command` + `args`) | `~/.gemini/skills/<skill>` |
 | **OpenCode** | `~/.config/opencode/opencode.json` | `mcp.<name>` (`"type": "local"`, `command` array) | `~/.agents/skills/<skill>` |
 

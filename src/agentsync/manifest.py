@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SUPPORTED_CLIENTS = ("codex", "claude_code", "cursor", "gemini_cli", "opencode")
+SUPPORTED_CLIENTS = ("codex", "claude_code", "cursor", "windsurf", "vscode", "gemini_cli", "opencode")
 _VAR_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_:]*)\}")
 
 

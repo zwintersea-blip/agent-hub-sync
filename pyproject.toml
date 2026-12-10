@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-hub-sync"
-version = "0.2.0"
+version = "0.3.0"
 description = "Declarative single-source-of-truth synchronizer for MCP servers, reusable skills, and AGENTS.md across OpenAI Codex CLI, Claude Code, Cursor, Gemini CLI, and OpenCode."
 readme = "README.md"
 license = { text = "MIT" }

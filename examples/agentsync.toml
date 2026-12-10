@@ -1,6 +1,6 @@
 [settings]
 skills_dir = "skills"
-clients = ["codex", "claude_code", "cursor", "gemini_cli", "opencode"]
+clients = ["codex", "claude_code", "cursor", "windsurf", "vscode", "gemini_cli", "opencode"]
 backup_dir = "${HOME}/.config/agentsync-backups"
 
 [mcp_servers.filesystem-docs]

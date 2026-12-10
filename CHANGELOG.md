@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0] - 2026-12-10
+
+### Added
+- Non-destructive **Windsurf** (`~/.codeium/windsurf/mcp_config.json` + `~/.codeium/windsurf/skills`) adapter.
+- Cross-platform **VS Code GitHub Copilot MCP** (`Code/User/mcp.json` / `~/.vscode/mcp.json`) adapter translating manifests into VS Code's `"servers"` stdio schema while preserving `"inputs"` prompts.
+- `agentsync prune-stale` command to inspect or unlink dangling skill symlinks safely.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
