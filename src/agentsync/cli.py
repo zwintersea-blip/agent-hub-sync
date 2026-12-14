@@ -15,13 +15,20 @@ from .adapters import (
     atomic_write_text,
     backup_file,
     client_config_targets,
+    project_config_targets,
     rollback_snapshot,
     sync_codex_toml,
     sync_json_client,
 )
 from .doctor import list_backup_snapshots, run_doctor
 from .manifest import SyncManifest, load_manifest
-from .skills import discover_skills, prune_dangling_symlinks, skill_target_map, sync_skills
+from .skills import (
+    discover_skills,
+    project_skill_target_map,
+    prune_dangling_symlinks,
+    skill_target_map,
+    sync_skills,
+)
 
 STARTER_MANIFEST = """# agentsync.toml — Single source of truth for AI coding agents
 [settings]
@@ -55,6 +62,7 @@ def _sync_global_instructions(
     manifest: SyncManifest,
     *,
     home_dir: Path,
+    project_dir: Path | None,
     apply: bool,
     force_create_parent: bool,
     run_tag: str,
@@ -63,13 +71,22 @@ def _sync_global_instructions(
         return []
     desired = manifest.agents_md.read_text(encoding="utf-8")
     targets: list[tuple[str, Path]] = []
-    if "codex" in manifest.clients:
-        targets.append(("codex_agents_md", home_dir / ".codex" / "AGENTS.md"))
-    if "claude_code" in manifest.clients:
-        targets.append(("claude_md", home_dir / ".claude" / "CLAUDE.md"))
+    if project_dir is not None:
+        if any(c in manifest.clients for c in ("codex", "cursor", "windsurf", "opencode", "gemini_cli")):
+            targets.append(("project_agents_md", project_dir / "AGENTS.md"))
+        if "claude_code" in manifest.clients:
+            targets.append(("project_claude_md", project_dir / "CLAUDE.md"))
+    else:
+        if "codex" in manifest.clients:
+            targets.append(("codex_agents_md", home_dir / ".codex" / "AGENTS.md"))
+        if "claude_code" in manifest.clients:
+            targets.append(("claude_md", home_dir / ".claude" / "CLAUDE.md"))
 
     reports: list[dict[str, str]] = []
     for label, dst in targets:
+        if dst.resolve() == manifest.agents_md.resolve():
+            reports.append({"target": label, "path": str(dst), "status": "up_to_date"})
+            continue
         if not dst.parent.exists() and not force_create_parent:
             reports.append({"target": label, "path": str(dst), "status": "skipped_not_installed"})
             continue
@@ -89,13 +106,23 @@ def execute_sync(
     manifest: SyncManifest,
     *,
     home_dir: Path | None = None,
+    project_dir: Path | None = None,
     apply: bool = False,
     force_create_parent: bool = False,
     run_tag: str | None = None,
 ) -> dict[str, Any]:
     resolved_home = (home_dir or Path.home()).resolve()
+    resolved_project = project_dir.resolve() if project_dir is not None else None
+    if resolved_project is not None and not resolved_project.is_dir():
+        raise FileNotFoundError(f"Target project directory does not exist: {resolved_project}")
+
     tag = run_tag or datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    targets = client_config_targets(resolved_home)
+    if resolved_project is not None:
+        targets = project_config_targets(resolved_project)
+        effective_create = True
+    else:
+        targets = client_config_targets(resolved_home)
+        effective_create = force_create_parent
 
     config_results: list[ConfigSyncResult] = []
     for client in manifest.clients:
@@ -105,7 +132,7 @@ def execute_sync(
                 cfg_path,
                 manifest.mcp_servers,
                 apply=apply,
-                force_create_parent=force_create_parent,
+                force_create_parent=effective_create,
                 backup_root=manifest.backup_dir,
                 run_tag=tag,
             )
@@ -116,27 +143,31 @@ def execute_sync(
                 manifest.mcp_servers,
                 format_kind=fmt,
                 apply=apply,
-                force_create_parent=force_create_parent,
+                force_create_parent=effective_create,
                 backup_root=manifest.backup_dir,
                 run_tag=tag,
             )
         config_results.append(res)
 
     skills = discover_skills(manifest.skills_dir)
-    skill_targets = skill_target_map(resolved_home, manifest.clients)
+    if resolved_project is not None:
+        skill_targets = project_skill_target_map(resolved_project, manifest.clients)
+    else:
+        skill_targets = skill_target_map(resolved_home, manifest.clients)
     skill_results = sync_skills(
         skills,
         skill_targets,
         apply=apply,
-        force_create_parent=force_create_parent,
+        force_create_parent=effective_create,
         backup_root=manifest.backup_dir,
         run_tag=tag,
     )
     instruction_results = _sync_global_instructions(
         manifest,
         home_dir=resolved_home,
+        project_dir=resolved_project,
         apply=apply,
-        force_create_parent=force_create_parent,
+        force_create_parent=effective_create,
         run_tag=tag,
     )
 
@@ -148,6 +179,8 @@ def execute_sync(
 
     return {
         "ok": True,
+        "scope": "project" if resolved_project is not None else "user",
+        "project_dir": str(resolved_project) if resolved_project is not None else None,
         "mode": "apply" if apply else "check",
         "run_tag": tag,
         "in_sync": not has_drift if not apply else True,
@@ -192,6 +225,7 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help_text)
         p.add_argument("-m", "--manifest", type=Path, default=Path("agentsync.toml"), help="Path to agentsync.toml or .json")
         p.add_argument("--home", type=Path, default=None, help="Override target HOME directory (useful for sandbox/CI testing)")
+        p.add_argument("--project-dir", type=Path, default=None, help="Sync repo-scoped agent configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json) inside a project workspace")
         p.add_argument("--create-missing-dirs", action="store_true", help="Create client config directories even if not installed yet")
         p.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
 
@@ -204,6 +238,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pr = sub.add_parser("prune-stale", help="Detect or remove dangling skill symlinks across client skill folders")
     p_pr.add_argument("-m", "--manifest", type=Path, default=Path("agentsync.toml"), help="Path to agentsync.toml or .json")
     p_pr.add_argument("--home", type=Path, default=None, help="Override target HOME directory")
+    p_pr.add_argument("--project-dir", type=Path, default=None, help="Prune dangling skill symlinks inside a project workspace")
     p_pr.add_argument("--apply", action="store_true", help="Unlink dangling symlinks (default is read-only dry-run)")
     p_pr.add_argument("--json", action="store_true", help="Emit JSON report")
 
@@ -227,9 +262,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "prune-stale":
         manifest = load_manifest(args.manifest, home_dir=args.home)
-        resolved_home = (args.home or Path.home()).resolve()
+        if args.project_dir is not None:
+            tmap = project_skill_target_map(args.project_dir.resolve(), manifest.clients)
+        else:
+            resolved_home = (args.home or Path.home()).resolve()
+            tmap = skill_target_map(resolved_home, manifest.clients)
         stale = prune_dangling_symlinks(
-            skill_target_map(resolved_home, manifest.clients),
+            tmap,
             apply=args.apply,
         )
         total = sum(len(v) for v in stale.values())
@@ -285,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     report = execute_sync(
         manifest,
         home_dir=args.home,
+        project_dir=args.project_dir,
         apply=is_apply,
         force_create_parent=args.create_missing_dirs,
     )

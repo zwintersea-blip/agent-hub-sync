@@ -53,6 +53,20 @@ def skill_target_map(home_dir: Path, enabled_clients: tuple[str, ...]) -> dict[s
     return targets
 
 
+def project_skill_target_map(project_dir: Path, enabled_clients: tuple[str, ...]) -> dict[str, Path]:
+    """Resolve deduplicated workspace-scoped skill directories inside a project root."""
+    targets: dict[str, Path] = {}
+    if any(c in enabled_clients for c in ("codex", "opencode", "cursor", "windsurf")):
+        targets["agents_shared"] = project_dir / ".agents" / "skills"
+    if "claude_code" in enabled_clients:
+        targets["claude_code"] = project_dir / ".claude" / "skills"
+    if "cursor" in enabled_clients:
+        targets["cursor"] = project_dir / ".cursor" / "skills"
+    if "gemini_cli" in enabled_clients:
+        targets["gemini_cli"] = project_dir / ".gemini" / "skills"
+    return targets
+
+
 def sync_skills(
     skills: list[Path],
     targets: dict[str, Path],

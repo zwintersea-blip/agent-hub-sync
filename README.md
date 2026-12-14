@@ -58,10 +58,14 @@ agentsync diff   --manifest ./my-agent-config/agentsync.toml
 - `agentsync doctor` verifies every MCP `command` exists on `PATH`, checks `SKILL.md` frontmatter metadata, and flags broken symlinks (`--strict` exits `1` on warnings).
 - `agentsync check` exits with `0` when all installed clients match the manifest, or `2` when drift is detected (ideal for CI or dotfiles hooks).
 
-### 3. Apply atomically
+### 3. Apply atomically (global user home or project workspace)
 
 ```bash
+# Sync global user-home agent configurations:
 agentsync apply --manifest ./my-agent-config/agentsync.toml
+
+# Or sync repo-scoped configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json, .codex/config.toml) inside a project:
+agentsync apply --manifest ./my-agent-config/agentsync.toml --project-dir ./my-monorepo
 ```
 
 ### 4. Inspect snapshots & roll back if needed
