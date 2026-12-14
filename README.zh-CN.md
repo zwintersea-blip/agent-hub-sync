@@ -38,8 +38,9 @@ agentsync doctor --manifest ./my-agent-config/agentsync.toml
 agentsync check  --manifest ./my-agent-config/agentsync.toml
 agentsync diff   --manifest ./my-agent-config/agentsync.toml
 
-# 3. 原子执行同步
+# 3. 原子执行同步（全局用户目录 或 指定项目工作区）
 agentsync apply --manifest ./my-agent-config/agentsync.toml
+agentsync apply --manifest ./my-agent-config/agentsync.toml --project-dir ./my-monorepo
 
 # 4. 查看可用备份快照并按需一键回滚
 agentsync list-backups

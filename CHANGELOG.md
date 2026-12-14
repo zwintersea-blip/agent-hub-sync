@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.0] - 2026-12-14
+
+### Added
+- Project-scoped workspace synchronization (`--project-dir <DIR>`) on `check`, `diff`, `apply`, and `prune-stale` to manage repository-level `.mcp.json` (Claude Code), `.cursor/mcp.json`, `.vscode/mcp.json`, `.codex/config.toml`, `opencode.json`, workspace skills, and `AGENTS.md` / `CLAUDE.md`.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

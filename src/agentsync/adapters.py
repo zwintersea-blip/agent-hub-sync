@@ -259,7 +259,7 @@ def _resolve_vscode_mcp_path(home_dir: Path) -> Path:
 
 
 def client_config_targets(home_dir: Path) -> dict[str, tuple[Path, str]]:
-    """Map supported client identifiers to (config_path, format_kind)."""
+    """Map supported client identifiers to user-home (config_path, format_kind)."""
     return {
         "codex": (home_dir / ".codex" / "config.toml", "codex_toml"),
         "claude_code": (home_dir / ".claude.json", "claude_stdio"),
@@ -268,4 +268,17 @@ def client_config_targets(home_dir: Path) -> dict[str, tuple[Path, str]]:
         "vscode": (_resolve_vscode_mcp_path(home_dir), "vscode_servers"),
         "gemini_cli": (home_dir / ".gemini" / "settings.json", "standard"),
         "opencode": (home_dir / ".config" / "opencode" / "opencode.json", "opencode"),
+    }
+
+
+def project_config_targets(project_dir: Path) -> dict[str, tuple[Path, str]]:
+    """Map supported client identifiers to project-workspace (config_path, format_kind)."""
+    return {
+        "codex": (project_dir / ".codex" / "config.toml", "codex_toml"),
+        "claude_code": (project_dir / ".mcp.json", "claude_stdio"),
+        "cursor": (project_dir / ".cursor" / "mcp.json", "standard"),
+        "windsurf": (project_dir / ".windsurf" / "mcp_config.json", "standard"),
+        "vscode": (project_dir / ".vscode" / "mcp.json", "vscode_servers"),
+        "gemini_cli": (project_dir / ".gemini" / "settings.json", "standard"),
+        "opencode": (project_dir / "opencode.json", "opencode"),
     }
