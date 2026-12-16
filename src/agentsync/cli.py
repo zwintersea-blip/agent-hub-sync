@@ -21,7 +21,7 @@ from .adapters import (
     sync_json_client,
 )
 from .doctor import list_backup_snapshots, run_doctor
-from .manifest import SyncManifest, load_manifest
+from .manifest import SyncManifest, filter_manifest, load_manifest
 from .skills import (
     discover_skills,
     project_skill_target_map,
@@ -226,12 +226,16 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("-m", "--manifest", type=Path, default=Path("agentsync.toml"), help="Path to agentsync.toml or .json")
         p.add_argument("--home", type=Path, default=None, help="Override target HOME directory (useful for sandbox/CI testing)")
         p.add_argument("--project-dir", type=Path, default=None, help="Sync repo-scoped agent configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json) inside a project workspace")
+        p.add_argument("--only", type=str, default="", help="Comma-separated list of MCP server names to include")
+        p.add_argument("--exclude", type=str, default="", help="Comma-separated list of MCP server names to exclude")
         p.add_argument("--create-missing-dirs", action="store_true", help="Create client config directories even if not installed yet")
         p.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
 
     p_doc = sub.add_parser("doctor", help="Validate MCP binaries, skill frontmatter, and symlink health")
     p_doc.add_argument("-m", "--manifest", type=Path, default=Path("agentsync.toml"), help="Path to agentsync.toml or .json")
     p_doc.add_argument("--home", type=Path, default=None, help="Override target HOME directory")
+    p_doc.add_argument("--only", type=str, default="", help="Comma-separated list of MCP server names to inspect")
+    p_doc.add_argument("--exclude", type=str, default="", help="Comma-separated list of MCP server names to skip")
     p_doc.add_argument("--strict", action="store_true", help="Treat warnings (e.g. broken symlinks or missing frontmatter) as errors")
     p_doc.add_argument("--json", action="store_true", help="Emit machine-readable JSON diagnostics")
 
@@ -296,7 +300,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "doctor":
-        manifest = load_manifest(args.manifest, home_dir=args.home)
+        manifest = filter_manifest(
+            load_manifest(args.manifest, home_dir=args.home),
+            only=tuple(args.only.split(",")) if args.only else (),
+            exclude=tuple(args.exclude.split(",")) if args.exclude else (),
+        )
         diag = run_doctor(manifest, home_dir=args.home)
         if args.json:
             print(json.dumps(diag, ensure_ascii=False, indent=2))
@@ -319,7 +327,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": True, "restored": restored}, indent=2))
         return 0
 
-    manifest = load_manifest(args.manifest, home_dir=args.home)
+    manifest = filter_manifest(
+        load_manifest(args.manifest, home_dir=args.home),
+        only=tuple(args.only.split(",")) if args.only else (),
+        exclude=tuple(args.exclude.split(",")) if args.exclude else (),
+    )
     is_apply = args.command == "apply"
     report = execute_sync(
         manifest,

@@ -66,6 +66,9 @@ agentsync apply --manifest ./my-agent-config/agentsync.toml
 
 # Or sync repo-scoped configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json, .codex/config.toml) inside a project:
 agentsync apply --manifest ./my-agent-config/agentsync.toml --project-dir ./my-monorepo
+
+# Sync only a subset of MCP servers from a master manifest:
+agentsync apply --manifest ./my-agent-config/agentsync.toml --only filesystem-docs
 ```
 
 ### 4. Inspect snapshots & roll back if needed
