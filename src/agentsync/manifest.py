@@ -127,3 +127,36 @@ def load_manifest(path: Path, *, home_dir: Path | None = None) -> SyncManifest:
         clients=tuple(raw_clients),
         mcp_servers=mcp_servers,
     )
+
+
+def filter_manifest(
+    manifest: SyncManifest,
+    *,
+    only: tuple[str, ...] = (),
+    exclude: tuple[str, ...] = (),
+) -> SyncManifest:
+    """Return a filtered SyncManifest restricted by --only and/or --exclude MCP server names."""
+    if not only and not exclude:
+        return manifest
+
+    only_set = {s.strip() for s in only if s.strip()}
+    exclude_set = {s.strip() for s in exclude if s.strip()}
+    unknown_only = sorted(only_set - set(manifest.mcp_servers))
+    if unknown_only:
+        raise ValueError(
+            f"Unknown MCP server(s) in --only: {unknown_only}. Available: {sorted(manifest.mcp_servers)}"
+        )
+
+    filtered = {
+        name: spec
+        for name, spec in manifest.mcp_servers.items()
+        if (not only_set or name in only_set) and (name not in exclude_set)
+    }
+    return SyncManifest(
+        manifest_path=manifest.manifest_path,
+        skills_dir=manifest.skills_dir,
+        agents_md=manifest.agents_md,
+        backup_dir=manifest.backup_dir,
+        clients=manifest.clients,
+        mcp_servers=filtered,
+    )

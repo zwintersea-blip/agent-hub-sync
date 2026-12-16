@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.0] - 2026-12-16
+
+### Added
+- Selective MCP server filtering (`--only <name1,name2>` and `--exclude <name1,name2>`) across `check`, `diff`, `apply`, and `doctor`.
+- Full snapshot rollback: `agentsync rollback` now atomically restores existing configuration files, removes newly created config files and skill symlinks, and restores archived non-symlink skill directories.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

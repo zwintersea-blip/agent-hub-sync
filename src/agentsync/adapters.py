@@ -46,37 +46,75 @@ def atomic_write_text(path: Path, content: str) -> None:
 
 
 def backup_file(path: Path, *, backup_root: Path, run_tag: str, client: str) -> str:
-    """Save a snapshot copy of an existing file prior to modification."""
-    if not path.is_file():
-        return ""
+    """Record pre-modification state of a target file (snapshot if existing, or created-marker if new)."""
     dest_dir = backup_root / run_tag
     dest_dir.mkdir(parents=True, exist_ok=True)
-    snapshot = dest_dir / f"{client}__{path.name}"
-    shutil.copy2(path, snapshot)
     meta_path = dest_dir / "manifest_paths.json"
-    mapping: dict[str, str] = {}
+    mapping: dict[str, Any] = {}
     if meta_path.is_file():
         mapping = json.loads(meta_path.read_text(encoding="utf-8"))
-    mapping[snapshot.name] = str(path)
+
+    key = f"{client}__{path.name}"
+    if path.is_file():
+        snapshot = dest_dir / key
+        shutil.copy2(path, snapshot)
+        mapping[key] = str(path)
+        atomic_write_text(meta_path, json.dumps(mapping, indent=2) + "\n")
+        return str(snapshot)
+
+    created_list: list[str] = list(mapping.get("__created_files__", []))
+    if str(path) not in created_list:
+        created_list.append(str(path))
+    mapping["__created_files__"] = created_list
     atomic_write_text(meta_path, json.dumps(mapping, indent=2) + "\n")
-    return str(snapshot)
+    return ""
 
 
 def rollback_snapshot(backup_root: Path, run_tag: str) -> list[str]:
-    """Restore all backed-up client config files from a given run_tag."""
+    """Restore backed-up config files atomically, remove newly created files, and revert skill operations."""
     snap_dir = backup_root / run_tag
     meta_path = snap_dir / "manifest_paths.json"
-    if not meta_path.is_file():
+    skill_ops_path = snap_dir / "skill_ops.json"
+    if not meta_path.is_file() and not skill_ops_path.is_file():
         raise FileNotFoundError(f"Backup snapshot metadata not found: {meta_path}")
-    mapping: dict[str, str] = json.loads(meta_path.read_text(encoding="utf-8"))
+
     restored: list[str] = []
-    for snap_name, orig_str in mapping.items():
-        src = snap_dir / snap_name
-        dst = Path(orig_str)
-        if src.is_file():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            restored.append(orig_str)
+    if meta_path.is_file():
+        mapping: dict[str, Any] = json.loads(meta_path.read_text(encoding="utf-8"))
+        for snap_name, orig_val in mapping.items():
+            if snap_name == "__created_files__" and isinstance(orig_val, list):
+                for created_str in orig_val:
+                    created_path = Path(created_str)
+                    if created_path.is_file():
+                        created_path.unlink()
+                        restored.append(created_str)
+                continue
+            if not isinstance(orig_val, str):
+                continue
+            src = snap_dir / snap_name
+            dst = Path(orig_val)
+            if src.is_file():
+                atomic_write_text(dst, src.read_text(encoding="utf-8"))
+                restored.append(orig_val)
+
+    if skill_ops_path.is_file():
+        ops: list[dict[str, str]] = json.loads(skill_ops_path.read_text(encoding="utf-8"))
+        for op in reversed(ops):
+            dst = Path(op["target"])
+            action = op.get("action")
+            if action == "remove_symlink":
+                if dst.is_symlink():
+                    dst.unlink()
+                    restored.append(str(dst))
+            elif action == "restore_skill_dir":
+                arc = Path(op["archive"])
+                if arc.is_dir():
+                    if dst.is_symlink():
+                        dst.unlink()
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(arc), str(dst))
+                    restored.append(str(dst))
+
     return restored
 
 

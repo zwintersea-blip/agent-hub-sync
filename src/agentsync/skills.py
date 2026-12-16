@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from .adapters import atomic_write_text
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,7 @@ def sync_skills(
     run_tag: str,
 ) -> list[SkillSyncResult]:
     results: list[SkillSyncResult] = []
+    skill_ops: list[dict[str, str]] = []
     for label, target_dir in targets.items():
         if not target_dir.parent.exists() and not force_create_parent:
             results.append(SkillSyncResult(label, str(target_dir), "skipped_not_installed"))
@@ -102,6 +106,7 @@ def sync_skills(
                 if apply:
                     dst.unlink()
                     dst.symlink_to(src)
+                    skill_ops.append({"action": "remove_symlink", "target": str(dst)})
             elif dst.exists():
                 changed.append(src.name)
                 if apply:
@@ -111,10 +116,12 @@ def sync_skills(
                     shutil.move(str(dst), str(archived_path))
                     archived.append(str(archived_path))
                     dst.symlink_to(src)
+                    skill_ops.append({"action": "restore_skill_dir", "target": str(dst), "archive": str(archived_path)})
             else:
                 changed.append(src.name)
                 if apply:
                     dst.symlink_to(src)
+                    skill_ops.append({"action": "remove_symlink", "target": str(dst)})
 
         status = "up_to_date" if not changed else ("synced" if apply else "needs_sync")
         results.append(
@@ -127,6 +134,15 @@ def sync_skills(
                 archived_dirs=tuple(archived),
             )
         )
+
+    if apply and skill_ops:
+        ops_file = backup_root / run_tag / "skill_ops.json"
+        existing: list[dict[str, str]] = []
+        if ops_file.is_file():
+            existing = json.loads(ops_file.read_text(encoding="utf-8"))
+        existing.extend(skill_ops)
+        atomic_write_text(ops_file, json.dumps(existing, indent=2) + "\n")
+
     return results
 
 

@@ -118,20 +118,23 @@ def list_backup_snapshots(backup_root: Path) -> list[dict[str, Any]]:
         if not entry.is_dir():
             continue
         meta = entry / "manifest_paths.json"
-        files: dict[str, str] = {}
+        files: dict[str, Any] = {}
         if meta.is_file():
             try:
                 files = json.loads(meta.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
                 files = {}
+        backed_up_targets = [v for k, v in files.items() if k != "__created_files__" and isinstance(v, str)]
+        created_targets = list(files.get("__created_files__", [])) if isinstance(files.get("__created_files__"), list) else []
         archived_skills = sum(1 for d in entry.glob("skills__*") if d.is_dir() for _ in d.iterdir())
-        if files or archived_skills:
+        if backed_up_targets or created_targets or archived_skills:
             snapshots.append(
                 {
                     "run_tag": entry.name,
-                    "config_files_count": len(files),
+                    "config_files_count": len(backed_up_targets),
+                    "created_files_count": len(created_targets),
                     "archived_skills_count": archived_skills,
-                    "targets": sorted(files.values()),
+                    "targets": sorted(set(backed_up_targets + created_targets)),
                 }
             )
     return snapshots
