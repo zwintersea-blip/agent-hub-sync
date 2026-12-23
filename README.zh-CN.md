@@ -30,8 +30,10 @@ git clone https://github.com/zwintersea-blip/agent-hub-sync.git
 cd agent-hub-sync
 python3 -m pip install -e .
 
-# 1. 初始化示例配置
+# 1. 初始化全新示例配置，或从本机现有客户端一键反向导入并自动脱敏
 agentsync init --dir ./my-agent-config
+# 或反向扫描现有 Codex / Claude Code / Cursor / VS Code 配置（自动替换 ${HOME} 与 ${ENV:VAR} 密钥占位符）：
+agentsync import --output ./my-agent-config/agentsync.toml
 
 # 2. 环境健康体检、只读漂移检测与差异预览
 agentsync doctor --manifest ./my-agent-config/agentsync.toml

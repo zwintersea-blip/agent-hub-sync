@@ -41,10 +41,15 @@ cd agent-hub-sync
 python3 -m pip install -e .
 ```
 
-### 1. Initialize a manifest and starter skill
+### 1. Initialize a new manifest — or import your existing agent configs
 
 ```bash
+# Option A: Scaffold a clean starter workspace
 agentsync init --dir ./my-agent-config
+
+# Option B: Bootstrap agentsync.toml from existing Codex / Claude Code / Cursor / VS Code configs
+# (Automatically replaces your local home path with ${HOME} and secret tokens with ${ENV:VAR}!)
+agentsync import --output ./my-agent-config/agentsync.toml
 ```
 
 ### 2. Run environment health diagnostics & inspect drift (read-only)
