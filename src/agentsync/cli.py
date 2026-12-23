@@ -21,7 +21,8 @@ from .adapters import (
     sync_json_client,
 )
 from .doctor import list_backup_snapshots, run_doctor
-from .manifest import SyncManifest, filter_manifest, load_manifest
+from .importer import import_existing_configs
+from .manifest import SUPPORTED_CLIENTS, SyncManifest, filter_manifest, load_manifest
 from .skills import (
     discover_skills,
     project_skill_target_map,
@@ -217,6 +218,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = sub.add_parser("init", help="Scaffold a starter agentsync.toml and sample skill")
     p_init.add_argument("--dir", type=Path, default=Path("."), help="Target directory (default: current directory)")
 
+    p_imp = sub.add_parser(
+        "import",
+        help="Bootstrap a sanitized agentsync.toml from existing Codex, Claude Code, Cursor, or VS Code configs",
+    )
+    p_imp.add_argument("-o", "--output", type=Path, default=Path("agentsync.toml"), help="Output manifest TOML path")
+    p_imp.add_argument("--home", type=Path, default=None, help="Override source HOME directory")
+    p_imp.add_argument("--project-dir", type=Path, default=None, help="Import from project-scoped client configs instead of user home")
+    p_imp.add_argument("--clients", type=str, default="", help="Optional comma-separated subset of clients to scan")
+    p_imp.add_argument(
+        "--no-redact-secrets",
+        action="store_true",
+        help="Keep literal secret values instead of converting TOKEN/KEY/SECRET env vars to ${ENV:VAR}",
+    )
+    p_imp.add_argument("--dry-run", action="store_true", help="Preview imported TOML without writing to disk")
+    p_imp.add_argument("--force", action="store_true", help="Overwrite output manifest if it already exists")
+    p_imp.add_argument("--json", action="store_true", help="Emit machine-readable JSON import report")
+
     for name, help_text in (
         ("check", "Read-only drift check across installed agent clients (exits 2 on drift)"),
         ("diff", "Preview unified diffs of pending client configuration updates"),
@@ -263,6 +281,39 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "init":
         return _cmd_init(args.dir.resolve())
+
+    if args.command == "import":
+        selected_clients = (
+            tuple(c.strip() for c in args.clients.split(",") if c.strip())
+            if args.clients
+            else SUPPORTED_CLIENTS
+        )
+        imp_report = import_existing_configs(
+            args.output,
+            home_dir=args.home,
+            project_dir=args.project_dir,
+            clients=selected_clients,
+            redact_secrets=not args.no_redact_secrets,
+            dry_run=args.dry_run,
+            force=args.force,
+        )
+        if args.json:
+            payload = imp_report.to_dict()
+            if args.dry_run:
+                payload["rendered_toml"] = imp_report.rendered_toml
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif args.dry_run:
+            print(imp_report.rendered_toml.rstrip())
+        else:
+            print(
+                f"[IMPORTED] wrote {len(imp_report.servers)} MCP server(s) from "
+                f"{', '.join(imp_report.discovered_clients) or 'none'} -> {imp_report.output_path}"
+            )
+            for name, client_list in imp_report.sources.items():
+                print(f"  - {name:20s} (from: {', '.join(client_list)})")
+            for red in imp_report.redacted_env_vars:
+                print(f"  * redacted secret env -> ${{ENV:...}}: {red}")
+        return 0
 
     if args.command == "prune-stale":
         manifest = load_manifest(args.manifest, home_dir=args.home)
