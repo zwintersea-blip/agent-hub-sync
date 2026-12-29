@@ -16,6 +16,8 @@ from .adapters import (
     backup_file,
     client_config_targets,
     project_config_targets,
+    remove_codex_toml_servers,
+    remove_json_client_servers,
     rollback_snapshot,
     sync_codex_toml,
     sync_json_client,
@@ -195,6 +197,78 @@ def execute_sync(
     }
 
 
+def execute_remove(
+    server_names: tuple[str, ...],
+    *,
+    clients: tuple[str, ...] = SUPPORTED_CLIENTS,
+    home_dir: Path | None = None,
+    project_dir: Path | None = None,
+    backup_dir: Path | None = None,
+    apply: bool = True,
+    run_tag: str | None = None,
+) -> dict[str, Any]:
+    """Decommission one or more MCP server names across selected client configs with snapshot backups."""
+    cleaned_names = tuple(dict.fromkeys(s.strip() for s in server_names if s.strip()))
+    if not cleaned_names:
+        raise ValueError("Provide at least one MCP server name to remove.")
+    unknown = [c for c in clients if c not in SUPPORTED_CLIENTS]
+    if unknown:
+        raise ValueError(f"Unsupported client(s): {unknown}. Allowed: {SUPPORTED_CLIENTS}")
+
+    resolved_home = (home_dir or Path.home()).resolve()
+    resolved_project = project_dir.resolve() if project_dir is not None else None
+    if resolved_project is not None and not resolved_project.is_dir():
+        raise FileNotFoundError(f"Target project directory does not exist: {resolved_project}")
+
+    resolved_backup = (
+        backup_dir.resolve()
+        if backup_dir is not None
+        else (resolved_home / ".config" / "agentsync-backups")
+    )
+    tag = run_tag or datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    targets = (
+        project_config_targets(resolved_project)
+        if resolved_project is not None
+        else client_config_targets(resolved_home)
+    )
+
+    results: list[ConfigSyncResult] = []
+    for client in clients:
+        cfg_path, fmt = targets[client]
+        if fmt == "codex_toml":
+            res = remove_codex_toml_servers(
+                cfg_path,
+                cleaned_names,
+                apply=apply,
+                backup_root=resolved_backup,
+                run_tag=tag,
+            )
+        else:
+            res = remove_json_client_servers(
+                client,
+                cfg_path,
+                cleaned_names,
+                format_kind=fmt,
+                apply=apply,
+                backup_root=resolved_backup,
+                run_tag=tag,
+            )
+        results.append(res)
+
+    changed_any = any(r.status in ("needs_update", "updated") for r in results)
+    return {
+        "ok": True,
+        "scope": "project" if resolved_project is not None else "user",
+        "project_dir": str(resolved_project) if resolved_project is not None else None,
+        "mode": "apply" if apply else "dry-run",
+        "run_tag": tag,
+        "target_servers": list(cleaned_names),
+        "changed": changed_any,
+        "clients": [r.to_dict() for r in results],
+        "diffs": {r.client: r.diff for r in results if r.diff},
+    }
+
+
 def _cmd_init(target_dir: Path) -> int:
     target_dir.mkdir(parents=True, exist_ok=True)
     manifest_file = target_dir / "agentsync.toml"
@@ -263,6 +337,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_pr.add_argument("--project-dir", type=Path, default=None, help="Prune dangling skill symlinks inside a project workspace")
     p_pr.add_argument("--apply", action="store_true", help="Unlink dangling symlinks (default is read-only dry-run)")
     p_pr.add_argument("--json", action="store_true", help="Emit JSON report")
+
+    p_rm = sub.add_parser(
+        "remove",
+        help="Safely decommission one or more MCP server names across all installed client configs with backups",
+    )
+    p_rm.add_argument("servers", nargs="+", help="MCP server name(s) to remove")
+    p_rm.add_argument("--home", type=Path, default=None, help="Override target HOME directory")
+    p_rm.add_argument("--project-dir", type=Path, default=None, help="Remove from project-scoped client configs instead of user home")
+    p_rm.add_argument("--clients", type=str, default="", help="Optional comma-separated subset of clients to modify")
+    p_rm.add_argument("--backup-dir", type=Path, default=None, help="Custom snapshot backup root directory")
+    p_rm.add_argument("--dry-run", action="store_true", help="Preview unified diffs without modifying client files")
+    p_rm.add_argument("--json", action="store_true", help="Emit machine-readable JSON removal report")
 
     p_ls = sub.add_parser("list-backups", help="List available rollback snapshots sorted newest-first")
     p_ls.add_argument("--backup-dir", type=Path, default=Path.home() / ".config" / "agentsync-backups")
@@ -376,6 +462,40 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "rollback":
         restored = rollback_snapshot(args.backup_dir.resolve(), args.run_tag)
         print(json.dumps({"ok": True, "restored": restored}, indent=2))
+        return 0
+
+    if args.command == "remove":
+        selected_clients = (
+            tuple(c.strip() for c in args.clients.split(",") if c.strip())
+            if args.clients
+            else SUPPORTED_CLIENTS
+        )
+        rm_report = execute_remove(
+            tuple(args.servers),
+            clients=selected_clients,
+            home_dir=args.home,
+            project_dir=args.project_dir,
+            backup_dir=args.backup_dir,
+            apply=not args.dry_run,
+        )
+        if args.json:
+            payload = dict(rm_report)
+            if not args.dry_run:
+                payload.pop("diffs", None)
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif args.dry_run:
+            diffs = rm_report.get("diffs") or {}
+            if not diffs:
+                print("Target MCP server(s) not present in any scanned client configuration.")
+            else:
+                for client, diff_text in diffs.items():
+                    print(f"=== {client} ===")
+                    print(diff_text.rstrip())
+        else:
+            print(f"[REMOVED] servers={', '.join(rm_report['target_servers'])} run_tag={rm_report['run_tag']}")
+            for c in rm_report["clients"]:
+                removed_str = f" (removed: {', '.join(c['changed_servers'])})" if c["changed_servers"] else ""
+                print(f"  - client {c['client']:12s}: {c['status']}{removed_str}")
         return 0
 
     manifest = filter_manifest(

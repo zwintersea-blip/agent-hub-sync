@@ -76,9 +76,14 @@ agentsync apply --manifest ./my-agent-config/agentsync.toml --project-dir ./my-m
 agentsync apply --manifest ./my-agent-config/agentsync.toml --only filesystem-docs
 ```
 
-### 4. Inspect snapshots & roll back if needed
+### 4. Decommission retired MCP servers, inspect snapshots & roll back
 
 ```bash
+# Safely purge a retired MCP server across all installed client configs (with automatic backup):
+agentsync remove legacy-mcp-server --dry-run
+agentsync remove legacy-mcp-server
+
+# List snapshots or roll back any apply/remove operation:
 agentsync list-backups
 agentsync rollback 20261208T070000Z
 ```

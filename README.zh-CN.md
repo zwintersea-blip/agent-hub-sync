@@ -44,7 +44,9 @@ agentsync diff   --manifest ./my-agent-config/agentsync.toml
 agentsync apply --manifest ./my-agent-config/agentsync.toml
 agentsync apply --manifest ./my-agent-config/agentsync.toml --project-dir ./my-monorepo
 
-# 4. 查看可用备份快照并按需一键回滚
+# 4. 安全下线退役的旧 MCP 服务、查看备份快照并按需一键回滚
+agentsync remove legacy-mcp-server --dry-run
+agentsync remove legacy-mcp-server
 agentsync list-backups
 ```
 
