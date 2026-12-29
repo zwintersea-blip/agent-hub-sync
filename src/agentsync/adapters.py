@@ -285,6 +285,116 @@ def sync_json_client(
     return ConfigSyncResult(client, str(cfg_path), "updated", tuple(changed), diff=diff_text, backup_path=bpath)
 
 
+def remove_codex_toml_servers(
+    cfg_path: Path,
+    server_names: tuple[str, ...],
+    *,
+    apply: bool,
+    backup_root: Path,
+    run_tag: str,
+) -> ConfigSyncResult:
+    """Safely remove specified MCP servers from Codex config.toml while preserving all other settings."""
+    if not cfg_path.is_file():
+        return ConfigSyncResult("codex", str(cfg_path), "skipped_not_installed")
+
+    orig = cfg_path.read_text(encoding="utf-8")
+    parsed_orig = tomllib.loads(orig) if orig.strip() else {}
+    orig_mcps = parsed_orig.get("mcp_servers") or {}
+    if not isinstance(orig_mcps, dict):
+        return ConfigSyncResult("codex", str(cfg_path), "up_to_date")
+
+    present = [name for name in server_names if name in orig_mcps]
+    if not present:
+        return ConfigSyncResult("codex", str(cfg_path), "up_to_date")
+
+    cleaned = orig
+    end_guard = re.escape(TOML_END)
+    for name in present:
+        cleaned = re.sub(
+            rf"(?ms)^\[mcp_servers\.{re.escape(name)}(?:\.[^\]]+)?\]\n.*?(?=^\[|^{end_guard}|\Z)",
+            "",
+            cleaned,
+        )
+    # Remove managed block wrapper if no sections remain inside it
+    cleaned = re.sub(
+        rf"{re.escape(TOML_BEGIN)}\s*{end_guard}\n?",
+        "",
+        cleaned,
+    )
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    new_text = (cleaned + "\n") if cleaned else ""
+
+    reparsed = tomllib.loads(new_text) if new_text.strip() else {}
+    new_mcps = reparsed.get("mcp_servers") or {}
+    for name in present:
+        if name in new_mcps:
+            raise ValueError(f"Codex TOML removal validation failed: mcp_servers.{name} still present")
+    for keep_name, keep_val in orig_mcps.items():
+        if keep_name not in present and new_mcps.get(keep_name) != keep_val:
+            raise ValueError(f"Codex TOML removal safety check failed: unmanaged server '{keep_name}' altered")
+
+    diff_text = _unified_diff(orig, new_text, str(cfg_path))
+    if not apply:
+        return ConfigSyncResult("codex", str(cfg_path), "needs_update", tuple(present), diff=diff_text)
+
+    bpath = backup_file(cfg_path, backup_root=backup_root, run_tag=run_tag, client="codex")
+    atomic_write_text(cfg_path, new_text)
+    return ConfigSyncResult("codex", str(cfg_path), "updated", tuple(present), diff=diff_text, backup_path=bpath)
+
+
+def remove_json_client_servers(
+    client: str,
+    cfg_path: Path,
+    server_names: tuple[str, ...],
+    *,
+    format_kind: str,
+    apply: bool,
+    backup_root: Path,
+    run_tag: str,
+) -> ConfigSyncResult:
+    """Safely remove specified MCP servers from a JSON client config while keeping other entries intact."""
+    if not cfg_path.is_file():
+        return ConfigSyncResult(client, str(cfg_path), "skipped_not_installed")
+
+    orig_text = cfg_path.read_text(encoding="utf-8")
+    if not orig_text.strip():
+        return ConfigSyncResult(client, str(cfg_path), "up_to_date")
+
+    data: dict[str, Any] = json.loads(orig_text)
+    if format_kind == "opencode":
+        root_key = "mcp"
+    elif format_kind == "vscode_servers":
+        root_key = "servers"
+    else:
+        root_key = "mcpServers"
+
+    section = data.get(root_key)
+    if not isinstance(section, dict):
+        return ConfigSyncResult(client, str(cfg_path), "up_to_date")
+
+    present = [name for name in server_names if name in section]
+    if not present:
+        return ConfigSyncResult(client, str(cfg_path), "up_to_date")
+
+    preserved_keys = {k for k in section if k not in present}
+    for name in present:
+        section.pop(name, None)
+
+    new_text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    reparsed = json.loads(new_text)
+    new_section = reparsed.get(root_key) or {}
+    if set(new_section.keys()) != preserved_keys:
+        raise ValueError(f"JSON removal safety check failed for {cfg_path}")
+
+    diff_text = _unified_diff(orig_text, new_text, str(cfg_path))
+    if not apply:
+        return ConfigSyncResult(client, str(cfg_path), "needs_update", tuple(present), diff=diff_text)
+
+    bpath = backup_file(cfg_path, backup_root=backup_root, run_tag=run_tag, client=client)
+    atomic_write_text(cfg_path, new_text)
+    return ConfigSyncResult(client, str(cfg_path), "updated", tuple(present), diff=diff_text, backup_path=bpath)
+
+
 def _resolve_vscode_mcp_path(home_dir: Path) -> Path:
     """Resolve VS Code user profile mcp.json across macOS, Linux, and portable ~/.vscode layouts."""
     macos_user = home_dir / "Library" / "Application Support" / "Code" / "User"
